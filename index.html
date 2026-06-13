@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jogo da Forca Multiplayer</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; background-color: #f4f4f9; padding: 30px; }
+        .escondido { display: none !important; }
+        .palavra { font-size: 2.5rem; letter-spacing: 10px; margin: 20px; font-weight: bold; color: #333; }
+        .info { font-size: 1.2rem; margin: 10px; color: #666; }
+        .vez-alerta { font-size: 1.4rem; font-weight: bold; padding: 10px; margin: 15px auto; max-width: 500px; border-radius: 5px; }
+        .sua-vez { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .vez-dos-outros { background-color: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
+        .aguardando { background-color: #e2e3e5; color: #383d41; border: 1px solid #d6d8db; }
+        input[type="text"] { font-size: 1.5rem; padding: 5px; text-align: center; }
+        #letraInput { width: 40px; text-transform: uppercase; }
+        button { font-size: 1.5rem; padding: 5px 15px; cursor: pointer; background-color: #007bff; color: white; border: none; border-radius: 4px; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+        .status { font-size: 2rem; font-weight: bold; margin-top: 20px; }
+        .vitoria { color: green; }
+        .derrota { color: red; }
+    </style>
+</head>
+<body>
+
+    <h1>Jogo da Forca Multi-player</h1>
+
+    <div id="telaLogin">
+        <h3>Escolha seu nome para entrar:</h3>
+        <input type="text" id="nomeInput" placeholder="Seu Nome" maxlength="15">
+        <button onclick="entrarNoJogo()">Entrar</button>
+    </div>
+
+    <div id="telaJogo" class="escondido">
+        <div id="statusTurno" class="vez-alerta aguardando">Aguardando jogadores...</div>
+        
+        <div class="palavra" id="palavra">_ _ _ _ _</div>
+        <div class="info">Jogadores na sala: <span id="listaJogadores">-</span></div>
+        <div class="info">Letras já tentadas: <span id="tentativas">-</span></div>
+        <div class="info">Erros coletivos: <span id="erros">0</span> / <span id="maxErros">6</span></div>
+
+        <div id="controles">
+            <input type="text" id="letraInput" maxlength="1" disabled>
+            <button id="btnChutar" onclick="enviarPalpite()" disabled>Chutar</button>
+        </div>
+
+        <div class="status" id="statusDoJogo"></div>
+    </div>
+
+    <script>
+        const ws = new WebSocket('ws://192.168.100.35:8080');
+
+        const telaLogin = document.getElementById('telaLogin');
+        const telaJogo = document.getElementById('telaJogo');
+        const palavraEl = document.getElementById('palavra');
+        const tentativasEl = document.getElementById('tentativas');
+        const errosEl = document.getElementById('erros');
+        const maxErrosEl = document.getElementById('maxErros');
+        const statusEl = document.getElementById('statusDoJogo');
+        const statusTurno = document.getElementById('statusTurno');
+        const listaJogadoresEl = document.getElementById('listaJogadores');
+        const letraInput = document.getElementById('letraInput');
+        const btnChutar = document.getElementById('btnChutar');
+
+        function entrarNoJogo() {
+            const nome = document.getElementById('nomeInput').value.trim();
+            if (nome === "") return alert("Por favor, digite um nome!");
+
+            ws.send(JSON.stringify({ tipo: "LOGIN", nome: nome }));
+
+            telaLogin.classList.add('escondido');
+            telaJogo.classList.remove('escondido');
+        }
+
+        ws.onmessage = (event) => {
+            const dados = JSON.parse(event.data);
+
+            if (dados.tipo === "ATUALIZACAO") {
+                palavraEl.textContent = dados.palavra;
+                tentativasEl.textContent = dados.tentativas || "Nenhuma";
+                errosEl.textContent = dados.erros;
+                maxErrosEl.textContent = dados.maxErros;
+                listaJogadoresEl.textContent = dados.jogadores.join(", ");
+
+                if (!dados.jogoIniciado) {
+                    // Estado: Jogo ainda não começou por falta de quórum
+                    statusTurno.textContent = dados.vezDe;
+                    statusTurno.className = "vez-alerta aguardando";
+                    letraInput.disabled = true;
+                    btnChutar.disabled = true;
+                } else {
+                    // Estado: Jogo rodando
+                    if (dados.seuTurno) {
+                        statusTurno.textContent = "É A SUA VEZ! Escolha uma letra.";
+                        statusTurno.className = "vez-alerta sua-vez";
+                        letraInput.disabled = false;
+                        btnChutar.disabled = false;
+                        letraInput.focus();
+                    } else {
+                        statusTurno.textContent = dados.vezDe;
+                        statusTurno.className = "vez-alerta vez-dos-outros";
+                        letraInput.disabled = true;
+                        btnChutar.disabled = true;
+                    }
+                }
+
+                if (dados.fimDeJogo) {
+                    document.getElementById('controles').style.display = 'none';
+                    statusTurno.style.display = 'none';
+                    statusEl.textContent = `Fim de Jogo! Resultado: ${dados.fimDeJogo}!`;
+                    statusEl.className = `status ${dados.fimDeJogo.toLowerCase()}`;
+                }
+            }
+        };
+
+        function enviarPalpite() {
+            const letra = letraInput.value.trim();
+            if (letra) {
+                ws.send(JSON.stringify({ tipo: "PALPITE", letra: letra }));
+                letraInput.value = '';
+            }
+        }
+
+        letraInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !letraInput.disabled) enviarPalpite();
+        });
+    </script>
+</body>
+</html>
