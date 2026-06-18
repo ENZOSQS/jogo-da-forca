@@ -14,53 +14,67 @@ const server = http.createServer((req, res) => {
     } else { res.writeHead(404); res.end('Não encontrado'); }
 });
 
+const palavras = [
+  "OCEANO", "MONTANHA", "ELEFANTE", "ABACAXI", "BIBLIOTECA", "RELÂMPAGO", "AVENTURA", "VIAGEM", "MÚSICA", "PRAIA", "LIVRO", "PLANETA", "SORVETE", "CACHOEIRA", "GIRASSOL", "FLORESTA", "CINEMA", "FESTIVAL", "MISTÉRIO"
+];
+
+function sortearPalavra() {
+    return palavras[Math.floor(Math.random() * palavras.length)];
+}
+
+let palavraSecreta = sortearPalavra();
+let letrasDescobertas = Array(palavraSecreta.length).fill("_");
+
 const wss = new WebSocketServer({ server });
 
 // --- ESTADO DO JOGO ---
-const palavraSecreta = "NODEJS";
-let letrasDescobertas = Array(palavraSecreta.length).fill("_");
 let letrasTentadas = [];
-const maxErros = 6;
-let erros = 0;
-
-// Gerenciamento de Jogadores e Partida
 let jogadores = []; 
 let turnoAtualIndex = 0; 
-let jogoIniciado = false; // Controla se a partida já começou
+let jogoIniciado = false;
+let fimDeJogoStatus = null; // "Vitória", "Derrota" ou null
 
 function transmitirEstadoDoJogo() {
     let jogadorDaVez = null;
     let statusTexto = "Aguardando mais jogadores para iniciar (mínimo 2)...";
 
-    // Se o jogo já começou, define de quem é a vez
-    if (jogoIniciado && jogadores.length >= 2) {
+    // Filtra quem ainda está no jogo
+    const jogadoresAtivos = jogadores.filter(j => !j.eliminado);
+
+    if (jogoIniciado && jogadoresAtivos.length >= 2) {
         jogadorDaVez = jogadores[turnoAtualIndex];
         statusTexto = `Vez de: ${jogadorDaVez.nome}`;
     } else if (jogadores.length === 1) {
         statusTexto = "Aguardando segundo jogador...";
     }
 
+    // Se todos ativos forem eliminados
+    if (jogoIniciado && jogadoresAtivos.length === 0 && !fimDeJogoStatus) {
+        fimDeJogoStatus = "Derrota (Todos foram eliminados)";
+    }
+
     const estadoBase = {
         tipo: "ATUALIZACAO",
         palavra: letrasDescobertas.join(" "),
         tentativas: letrasTentadas.join(", "),
-        erros: erros,
-        maxErros: maxErros,
-        jogadores: jogadores.map(j => j.nome),
+        jogadores: jogadores.map(j => `${j.nome}${j.eliminado ? " (Eliminado)" : ""}`),
         vezDe: statusTexto,
         jogoIniciado: jogoIniciado,
         seuTurno: false, 
-        fimDeJogo: erros >= maxErros ? "Derrota" : (!letrasDescobertas.includes("_") ? "Vitória" : null)
+        fimDeJogo: fimDeJogoStatus
     };
 
-    // Envia o estado customizado para cada cliente
     wss.clients.forEach(client => {
         if (client.readyState === 1) {
             const dadosPersonalizados = { ...estadoBase };
+            const vinculoJogador = jogadores.find(j => j.ws === client);
             
-            // Só ativa o turno se o jogo de fato começou e se for o cliente correto
-            if (jogoIniciado && jogadorDaVez && client === jogadorDaVez.ws) {
+            if (jogoIniciado && jogadorDaVez && client === jogadorDaVez.ws && !fimDeJogoStatus) {
                 dadosPersonalizados.seuTurno = true;
+            }
+            if (vinculoJogador && vinculoJogador.eliminado) {
+                dadosPersonalizados.seuTurno = false;
+                dadosPersonalizados.vezDe = "Você foi desclassificado!";
             }
             client.send(JSON.stringify(dadosPersonalizados));
         }
@@ -68,8 +82,16 @@ function transmitirEstadoDoJogo() {
 }
 
 function proximoTurno() {
-    if (jogadores.length < 2) return;
-    turnoAtualIndex = (turnoAtualIndex + 1) % jogadores.length;
+    const jogadoresAtivos = jogadores.filter(j => !j.eliminado);
+    if (jogadoresAtivos.length === 0) {
+        fimDeJogoStatus = "Derrota (Todos foram eliminados)";
+        return;
+    }
+    
+    // Passa para o próximo índice válido e vivo
+    do {
+        turnoAtualIndex = (turnoAtualIndex + 1) % jogadores.length;
+    } while (jogadores[turnoAtualIndex].eliminado);
 }
 
 wss.on('connection', (ws) => {
@@ -78,31 +100,22 @@ wss.on('connection', (ws) => {
     ws.on('message', (message) => {
         const pacote = JSON.parse(message.toString());
 
-        // 1. AÇÃO DE LOGIN
         if (pacote.tipo === "LOGIN") {
             const nomeDoJogador = pacote.nome.trim() || `Jogador_${jogadorId}`;
-            
-            // O primeiro a entrar entra no índice 0, o segundo no índice 1, etc.
-            jogadores.push({ id: jogadorId, nome: nomeDoJogador, ws: ws });
-            console.log(`${nomeDoJogador} entrou na sala.`);
+            jogadores.push({ id: jogadorId, nome: nomeDoJogador, ws: ws, eliminado: false });
 
-            // Condição para iniciar o jogo: ter pelo menos 2 jogadores e o jogo não ter começado
-            if (jogadores.length >= 2 && !jogoIniciado) {
+            if (jogadores.filter(j => !j.eliminado).length >= 2 && !jogoIniciado) {
                 jogoIniciado = true;
-                turnoAtualIndex = 0; // O primeiro que entrou (índice 0) começa jogando
-                console.log("Jogo iniciado! O primeiro jogador começa.");
+                turnoAtualIndex = 0;
             }
-            
             transmitirEstadoDoJogo();
         }
 
-        // 2. AÇÃO DE PALPITE
         if (pacote.tipo === "PALPITE") {
-            // Se o jogo não começou, ninguém pode chutar
-            if (!jogoIniciado) return;
+            if (!jogoIniciado || fimDeJogoStatus) return;
 
             const jogadorDaVez = jogadores[turnoAtualIndex];
-            if (!jogadorDaVez || ws !== jogadorDaVez.ws) return; 
+            if (!jogadorDaVez || ws !== jogadorDaVez.ws || jogadorDaVez.eliminado) return; 
 
             const palpite = pacote.letra.toUpperCase().trim();
             if (!palpite || palpite.length !== 1 || letrasTentadas.includes(palpite)) return;
@@ -113,12 +126,36 @@ wss.on('connection', (ws) => {
                 for (let i = 0; i < palavraSecreta.length; i++) {
                     if (palavraSecreta[i] === palpite) letrasDescobertas[i] = palpite;
                 }
-            } else {
-                erros++;
+                // Se completou a palavra por letras
+                if (!letrasDescobertas.includes("_")) {
+                    fimDeJogoStatus = `Vitória (Por letras)`;
+                }
             }
 
-            // Passa a vez para o próximo após o chute (independente de acertar ou errar)
-            proximoTurno();
+            if (!fimDeJogoStatus) proximoTurno();
+            transmitirEstadoDoJogo();
+        }
+
+        // --- NOVA LÓGICA DE CHUTAR PALAVRA COMPLETA ---
+        if (pacote.tipo === "CHUTE_PALAVRA") {
+            if (!jogoIniciado || fimDeJogoStatus) return;
+
+            const jogadorDaVez = jogadores[turnoAtualIndex];
+            if (!jogadorDaVez || ws !== jogadorDaVez.ws || jogadorDaVez.eliminado) return;
+
+            const chuteCompleto = pacote.palavra.toUpperCase().trim();
+            if (!chuteCompleto) return;
+
+            if (chuteCompleto === palavraSecreta) {
+                letrasDescobertas = palavraSecreta.split("");
+                fimDeJogoStatus = `Vitória (${jogadorDaVez.nome} acertou!)`;
+            } else {
+                // Errou a palavra: ELIMINADO
+                jogadorDaVez.eliminatedText = true; // flag interno
+                jogadorDaVez.eliminado = true;
+                console.log(`${jogadorDaVez.nome} errou a palavra e foi eliminado!`);
+                proximoTurno();
+            }
             transmitirEstadoDoJogo();
         }
     });
@@ -126,23 +163,19 @@ wss.on('connection', (ws) => {
     ws.on('close', () => {
         const indexRemovido = jogadores.findIndex(j => j.ws === ws);
         if (indexRemovido !== -1) {
-            console.log(`${jogadores[indexRemovido].nome} saiu.`);
             jogadores.splice(indexRemovido, 1);
-            
-            // Se restou menos de 2 jogadores, pausa o jogo até alguém entrar de novo
-            if (jogadores.length < 2) {
+            if (jogadores.filter(j => !j.eliminado).length < 2) {
+                // Opcional: reiniciar ou pausar, mantemos pausado se cair o quórum ativo
                 jogoIniciado = false;
                 turnoAtualIndex = 0;
-                console.log("Jogadores insuficientes. Jogo pausado.");
             } else if (turnoAtualIndex >= jogadores.length) {
                 turnoAtualIndex = 0;
             }
-            
             transmitirEstadoDoJogo();
         }
     });
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Servidor atualizado rodando em http://192.168.100.35:${PORT}`);
+    console.log(`Servidor rodando em http://localhost:${PORT}`);
 });

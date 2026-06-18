@@ -14,12 +14,16 @@
         .vez-dos-outros { background-color: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
         .aguardando { background-color: #e2e3e5; color: #383d41; border: 1px solid #d6d8db; }
         input[type="text"] { font-size: 1.5rem; padding: 5px; text-align: center; }
-        #letraInput { width: 40px; text-transform: uppercase; }
-        button { font-size: 1.5rem; padding: 5px 15px; cursor: pointer; background-color: #007bff; color: white; border: none; border-radius: 4px; }
+        #letraInput { width: 50px; text-transform: uppercase; }
+        #palavraInput { width: 250px; text-transform: uppercase; }
+        button { font-size: 1.5rem; padding: 5px 15px; cursor: pointer; background-color: #007bff; color: white; border: none; border-radius: 4px; margin: 5px; }
         button:disabled { background-color: #ccc; cursor: not-allowed; }
+        .btn-chute-final { background-color: #dc3545; } /* Botão vermelho de risco */
+        .btn-chute-final:disabled { background-color: #ccc; }
         .status { font-size: 2rem; font-weight: bold; margin-top: 20px; }
         .vitoria { color: green; }
         .derrota { color: red; }
+        .container-controles { margin-top: 20px; padding: 15px; border: 1px solid #ddd; display: inline-block; background: #fff; border-radius: 8px;}
     </style>
 </head>
 <body>
@@ -38,30 +42,39 @@
         <div class="palavra" id="palavra">_ _ _ _ _</div>
         <div class="info">Jogadores na sala: <span id="listaJogadores">-</span></div>
         <div class="info">Letras já tentadas: <span id="tentativas">-</span></div>
-        <div class="info">Erros coletivos: <span id="erros">0</span> / <span id="maxErros">6</span></div>
 
-        <div id="controles">
-            <input type="text" id="letraInput" maxlength="1" disabled>
-            <button id="btnChutar" onclick="enviarPalpite()" disabled>Chutar</button>
+        <div id="controles" class="container-controles">
+            <div>
+                <label>Tentar Letra: </label>
+                <input type="text" id="letraInput" maxlength="1" disabled>
+                <button id="btnLetra" onclick="enviarPalpite()" disabled>Enviar Letra</button>
+            </div>
+            <hr style="margin: 15px 0; border: 0; border-top: 1px solid #eee;">
+            <div>
+                <label>Chutar Palavra (Risco de Eliminação): </label>
+                <input type="text" id="palavraInput" placeholder="Palavra Completa" disabled>
+                <button id="btnPalavra" class="btn-chute-final" onclick="enviarChutePalavra()" disabled>Chutar Palavra!</button>
+            </div>
         </div>
 
         <div class="status" id="statusDoJogo"></div>
     </div>
 
     <script>
-        const ws = new WebSocket('ws://192.168.100.35:8080');
+        const ws = new WebSocket('ws://' + window.location.hostname + ':8080');
 
         const telaLogin = document.getElementById('telaLogin');
         const telaJogo = document.getElementById('telaJogo');
         const palavraEl = document.getElementById('palavra');
         const tentativasEl = document.getElementById('tentativas');
-        const errosEl = document.getElementById('erros');
-        const maxErrosEl = document.getElementById('maxErros');
         const statusEl = document.getElementById('statusDoJogo');
         const statusTurno = document.getElementById('statusTurno');
         const listaJogadoresEl = document.getElementById('listaJogadores');
+        
         const letraInput = document.getElementById('letraInput');
-        const btnChutar = document.getElementById('btnChutar');
+        const btnLetra = document.getElementById('btnLetra');
+        const palavraInput = document.getElementById('palavraInput');
+        const btnPalavra = document.getElementById('btnPalavra');
 
         function entrarNoJogo() {
             const nome = document.getElementById('nomeInput').value.trim();
@@ -79,40 +92,40 @@
             if (dados.tipo === "ATUALIZACAO") {
                 palavraEl.textContent = dados.palavra;
                 tentativasEl.textContent = dados.tentativas || "Nenhuma";
-                errosEl.textContent = dados.erros;
-                maxErrosEl.textContent = dados.maxErros;
                 listaJogadoresEl.textContent = dados.jogadores.join(", ");
 
                 if (!dados.jogoIniciado) {
-                    // Estado: Jogo ainda não começou por falta de quórum
                     statusTurno.textContent = dados.vezDe;
                     statusTurno.className = "vez-alerta aguardando";
-                    letraInput.disabled = true;
-                    btnChutar.disabled = true;
+                    alterarControles(true);
                 } else {
-                    // Estado: Jogo rodando
                     if (dados.seuTurno) {
-                        statusTurno.textContent = "É A SUA VEZ! Escolha uma letra.";
+                        statusTurno.textContent = "É A SUA VEZ! Escolha uma letra ou chute a palavra.";
                         statusTurno.className = "vez-alerta sua-vez";
-                        letraInput.disabled = false;
-                        btnChutar.disabled = false;
+                        alterarControles(false);
                         letraInput.focus();
                     } else {
                         statusTurno.textContent = dados.vezDe;
-                        statusTurno.className = "vez-alerta vez-dos-outros";
-                        letraInput.disabled = true;
-                        btnChutar.disabled = true;
+                        statusTurno.className = dados.vezDe.includes("desclassificado") ? "vez-alerta derrota" : "vez-alerta vez-dos-outros";
+                        alterarControles(true);
                     }
                 }
 
                 if (dados.fimDeJogo) {
                     document.getElementById('controles').style.display = 'none';
                     statusTurno.style.display = 'none';
-                    statusEl.textContent = `Fim de Jogo! Resultado: ${dados.fimDeJogo}!`;
-                    statusEl.className = `status ${dados.fimDeJogo.toLowerCase()}`;
+                    statusEl.textContent = `Fim de Jogo! ${dados.fimDeJogo}!`;
+                    statusEl.className = `status ${dados.fimDeJogo.toLowerCase().includes('vitória') ? 'vitoria' : 'derrota'}`;
                 }
             }
         };
+
+        function alterarControles(status) {
+            letraInput.disabled = status;
+            btnLetra.disabled = status;
+            palavraInput.disabled = status;
+            btnPalavra.disabled = status;
+        }
 
         function enviarPalpite() {
             const letra = letraInput.value.trim();
@@ -122,8 +135,22 @@
             }
         }
 
+        function enviarChutePalavra() {
+            const palavra = palavraInput.value.trim();
+            if (palavra) {
+                if(confirm(`Tem certeza que deseja chutar "${palavra}"? Se errar, você será eliminado!`)) {
+                    ws.send(JSON.stringify({ tipo: "CHUTE_PALAVRA", palavra: palavra }));
+                    palavraInput.value = '';
+                }
+            }
+        }
+
         letraInput.addEventListener('keypress', (e) => {
             if (e.key === 'Enter' && !letraInput.disabled) enviarPalpite();
+        });
+
+        palavraInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !palavraInput.disabled) enviarChutePalavra();
         });
     </script>
 </body>
